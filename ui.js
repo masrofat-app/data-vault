@@ -378,6 +378,15 @@ function viewProject(id){
   var nx = tx(p.next);
 
   var par = (p.parent && findProject(p.parent)) ? findProject(p.parent) : null;
+  var chain = [];
+  var walk = par, wguard = 0;
+  while(walk && wguard++ < 50){
+    chain.unshift(walk);
+    walk = (walk.parent && findProject(walk.parent) && walk.parent !== walk.id) ? findProject(walk.parent) : null;
+  }
+  var crumb = chain.map(function(a){
+    return '<button class="link" data-goto="' + esc(a.id) + '" style="font-size:13px;padding:0">' + esc(tx(a.name) || '—') + '</button>';
+  }).join(' <span style="color:#98a2b3">‹</span> ');
   var kidsOf = ((S.content && S.content.projects) || []).filter(function(x){ return x.parent === p.id && x.id !== p.id; });
   var kidsHtml = kidsOf.map(function(c){
     return '<li><button class="link" data-goto="' + esc(c.id) + '" style="font-size:15px;padding:0;text-align:start">' + esc(tx(c.name) || '—') + '</button>' +
@@ -393,7 +402,7 @@ function viewProject(id){
 
   $app.innerHTML =
     '<div class="card">' +
-      (par ? '<div class="tiny">' + esc(t('subOf')) + ' <button class="link" data-goto="' + esc(par.id) + '" style="font-size:13px;padding:0">‹ ' + esc(tx(par.name) || '—') + '</button></div>' : '') +
+      (crumb ? '<div class="tiny">' + esc(t('subOf')) + ' ' + crumb + '</div>' : '') +
       '<div class="row"><h1 class="grow" style="margin:0">' + esc(tx(p.name) || '—') + '</h1>' + syncChip() + '</div>' +
       '<div class="tiny">' + esc(t('updated')) + ' ' + dspan(p.updated) + '</div>' +
       sec('status', st ? '<p>' + esc(st).replace(/\n/g,'<br>') + '</p>' : '') +
