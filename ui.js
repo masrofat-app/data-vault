@@ -331,10 +331,11 @@ function viewProject(id){
     var s = tx(d); return s ? '<li>' + esc(s) + '</li>' : '';
   }).join('');
   var links = (p.links || []).map(function(l){
-    if(!l || !l.url) return '';
-    var lab = tx(l.label) || l.url;
+    if(!l) return '';
+    var lab = tx(l.label);
+    if(!l.url) return lab ? '<li>' + esc(lab) + '</li>' : '';
     return '<li><a class="lnk" href="' + esc(safeUrl(l.url)) + '" target="_blank" rel="noopener">' +
-           esc(lab) + '</a></li>';
+           esc(lab || l.url) + '</a></li>';
   }).join('');
   var waiting = (p.waiting || []).map(function(w){
     var what = tx(w.what), who = tx(w.who);
