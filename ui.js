@@ -50,8 +50,14 @@ function viewLock(){
         '<input id="pc" type="password" inputmode="text" autocomplete="current-password" dir="ltr">' +
         (S.err ? '<div class="err">' + esc(S.err) + '</div>' : '') +
         '<button class="primary" id="go">' + esc(t('open')) + '</button>' +
+        (S.errKind ? '<div class="note" style="margin-top:12px">' +
+          esc(S.lang==='en'
+            ? 'You can try the passcode again. If it still does not open, reset this device: it clears only the passcode and key stored here, and the projects on the server stay as they are. Then open the vault from the server with the sync key.'
+            : 'جرّب كلمة السر تاني. ولو لسه مش بتفتح، اعمل «إعادة الضبط على الجهاز ده»: بتمسح كلمة السر والمفتاح المتخزنين على الجهاز ده بس، والمشاريع اللي على السيرفر زي ما هي. بعدها افتح من السيرفر بمفتاح المزامنة.') +
+          '<div style="margin-top:10px"><button class="ghost" id="reset" style="width:100%">' + esc(t('resetDevice')) + '</button></div>' +
+        '</div>' : '') +
         '<div class="center" style="margin-top:10px">' +
-          '<button class="link" id="forgot">' + esc(S.lang==='en'?'Restore on this device':'استعادة على الجهاز ده') + '</button>' +
+          '<button class="link" id="forgot">' + esc(t('openFromServer')) + '</button>' +
         '</div>' +
       '</div>' +
     '</div>';
@@ -59,9 +65,20 @@ function viewLock(){
   setTimeout(function(){ try{ pc.focus(); }catch(e){} }, 120);
   document.getElementById('go').onclick = doUnlock;
   pc.onkeydown = function(e){ if(e.key === 'Enter') doUnlock(); };
+  var rb = document.getElementById('reset');
+  if(rb) rb.onclick = resetDevice;
   document.getElementById('forgot').onclick = function(){
-    S.err = null; S.route = { name:'restore' }; render();
+    S.err = null; S.errKind = null; S.route = { name:'restore' }; render();
   };
+}
+
+function resetDevice(){
+  if(!confirm(t('resetQ'))) return;
+  authClear(); lsDel(LS.cache); lsDel(LS.pending);
+  S.token = null; S.kek = null; S.dek = null; S.content = null; S.sha = null;
+  S.vault = null; S.err = null; S.errKind = null; S.draft = null;
+  S.route = { name:'setup' };
+  render();
 }
 
 var FAILS = 0;
@@ -78,6 +95,7 @@ async function doUnlock(){
   var btn = document.getElementById('go');
   btn.disabled = true;
   S.err = null;
+  S.errKind = null;
   try {
     await unlockDevice(v);
     FAILS = 0;
@@ -85,9 +103,24 @@ async function doUnlock(){
     render();
   } catch(e){
     FAILS++;
-    S.err = (String(e.message).indexOf('vault missing') >= 0)
-      ? (S.lang==='en' ? 'The vault file was not found.' : 'ملف الداتا فولت مش موجود على السيرفر.')
-      : t('wrongPass');
+    var m = String(e.message);
+    if(m.indexOf('wrap-mismatch') >= 0){
+      S.errKind = 'mismatch';
+      S.err = (S.lang==='en'
+        ? 'That passcode is right for this device, but the vault on the server is locked with a different passcode.'
+        : 'كلمة السر دي صح على الجهاز ده، بس الملف اللي على السيرفر متقفل بكلمة سر تانية.');
+    } else if(m.indexOf('no-wrap') >= 0){
+      S.errKind = 'mismatch';
+      S.err = (S.lang==='en'
+        ? 'The file on the server is not locked with a passcode yet.'
+        : 'الملف اللي على السيرفر مش متقفل بكلمة سر لسه.');
+    } else if(m.indexOf('vault missing') >= 0){
+      S.errKind = 'missing';
+      S.err = (S.lang==='en' ? 'The vault file was not found.' : 'ملف الداتا فولت مش موجود على السيرفر.');
+    } else {
+      S.errKind = 'pass';
+      S.err = t('wrongPass');
+    }
     render();
   }
 }
@@ -163,25 +196,60 @@ function viewRestore(){
       '<div class="card">' +
         '<label for="p1">' + esc(t('passcode')) + '</label>' +
         '<input id="p1" type="password" dir="ltr">' +
+        '<div class="hint" id="hp" style="color:#b71c1c;font-size:13px;min-height:18px"></div>' +
         '<label for="tk">' + esc(t('syncToken')) + '</label>' +
         '<textarea id="tk" dir="ltr" style="min-height:70px" spellcheck="false"></textarea>' +
+        '<div class="hint" id="ht" style="color:#b71c1c;font-size:13px;min-height:18px"></div>' +
         (S.err ? '<div class="err">' + esc(S.err) + '</div>' : '') +
         '<button class="primary" id="go">' + esc(t('open')) + '</button>' +
+        '<div class="center" style="margin-top:10px">' +
+          '<button class="link" id="back">' + esc(S.lang==='en'?'Back':'رجوع') + '</button>' +
+        '</div>' +
       '</div>' +
     '</div>';
+  document.getElementById('back').onclick = function(){
+    S.err = null; S.route = { name: authLoad() ? 'lock' : 'setup' }; render();
+  };
+  var p1 = document.getElementById('p1'), tk1 = document.getElementById('tk');
+  function checkRestore(showAll){
+    var hp = document.getElementById('hp'), ht = document.getElementById('ht');
+    if(!hp || !ht) return false;
+    var missP = (p1.value || '').length < 6;
+    var missT = !(tk1.value || '').trim();
+    hp.textContent = (showAll && missP) ? (S.lang === 'en' ? 'Type your passcode (6 characters or more).' : 'اكتب كلمة السر (٦ حروف أو أرقام على الأقل).') : '';
+    ht.textContent = (showAll && missT) ? (S.lang === 'en' ? 'Paste the sync key here.' : 'الزق مفتاح المزامنة هنا.') : '';
+    return !(missP || missT);
+  }
+  p1.oninput = function(){ checkRestore(true); };
+  tk1.oninput = function(){ checkRestore(true); };
   document.getElementById('go').onclick = async function(){
-    var p = document.getElementById('p1').value || '';
+    if(!checkRestore(true)){
+      S.err = (S.lang === 'en' ? 'Two fields are needed: the passcode and the sync key.' : 'محتاج الحاجتين: كلمة السر ومفتاح المزامنة. الحقل الناقص مكتوب تحته.');
+      render();
+      var hp2 = document.getElementById('hp'), ht2 = document.getElementById('ht');
+      if(hp2) hp2.textContent = ((document.getElementById('p1').value || '').length < 6) ? (S.lang === 'en' ? 'Type your passcode (6 characters or more).' : 'اكتب كلمة السر (٦ حروف أو أرقام على الأقل).') : '';
+      if(ht2) ht2.textContent = !(document.getElementById('tk').value || '').trim() ? (S.lang === 'en' ? 'Paste the sync key here.' : 'الزق مفتاح المزامنة هنا.') : '';
+      return;
+    }
+    var p = p1.value || '';
     var tk = (document.getElementById('tk').value || '').trim();
     if(p.length < 6 || !tk){ S.err = (!tk ? t('needTok') : t('passShort')); render(); return; }
-    this.disabled = true;
-    S.err = null;
+    this.disabled = true;    S.err = null;
     try {
       await restoreDevice(p, tk);
       S.route = { name:'list' };
       render();
     } catch(e){
-      S.err = (String(e.message).indexOf('operation') >= 0 || String(e.message).indexOf('decrypt') >= 0)
-        ? t('wrongPass') : String(e.message);
+      var m2 = String(e.message);
+      if(m2.indexOf('no-wrap') >= 0){
+        S.err = (S.lang==='en'
+          ? 'The file on the server is not locked with a passcode, so there is nothing to restore with a passcode. Go back and use "Reset this device", then set up again with the sync key.'
+          : 'الملف اللي على السيرفر مش متقفل بكلمة سر، فمفيش حاجة تتعمل استعادة بكلمة سر. ارجع واستخدم «إعادة الضبط على الجهاز ده»، وبعدها ابدأ بمفتاح المزامنة.');
+      } else if(m2.indexOf('operation') >= 0 || m2.indexOf('decrypt') >= 0 || m2.indexOf('wrap-mismatch') >= 0){
+        S.err = t('wrongPass');
+      } else {
+        S.err = m2;
+      }
       render();
     }
   };

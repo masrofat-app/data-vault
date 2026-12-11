@@ -105,7 +105,10 @@ var STR = {
   conflict:   { ar: 'فيه نسخة أحدث على السيرفر. نسختك على الجهاز لسه موجودة.', en: 'A newer copy is on the server. Your local copy is still here.' },
   useMine:    { ar: 'خلّي نسختي تكسب', en: 'Keep mine' },
   useTheirs:  { ar: 'استخدم نسخة السيرفر', en: 'Use the server copy' },
-  agentNote:  { ar: 'المحتوى مشفّر بمفتاح مشتق من كلمة السر. اللي بيفتح اللينك بيشوف صفحة فاضية.', en: 'The content is encrypted with a key derived from your passcode. Anyone opening the link sees an empty page.' }
+  agentNote:  { ar: 'المحتوى مشفّر بمفتاح مشتق من كلمة السر. اللي بيفتح اللينك بيشوف صفحة فاضية.', en: 'The content is encrypted with a key derived from your passcode. Anyone opening the link sees an empty page.' },
+  resetDevice: { ar: 'إعادة الضبط على الجهاز ده', en: 'Reset this device' },
+  resetQ:     { ar: 'هيمسح كلمة السر والمفتاح المتخزنين على الجهاز ده بس. المشاريع اللي على السيرفر مش هتتمسح، وهتفتحها تاني بمفتاح المزامنة.', en: 'This clears the passcode and key stored on this device only. The projects on the server are not touched; you open them again with the sync key.' },
+  openFromServer: { ar: 'افتح من السيرفر', en: 'Open from the server' }
 };
 
 function t(k){ var o = STR[k]; return o ? (o[S.lang] || o.ar) : k; }
@@ -189,8 +192,21 @@ function authClear(){ lsDel(LS.auth); }
 
 /* ---------- vault file ---------- */
 async function fetchVault(){
-  var r = await fetch(API + '?t=' + Date.now(), {
-    headers: { 'Authorization': 'Bearer ' + S.token, 'Accept': 'application/vnd.github+json' },
+  var bust = '?t=' + Date.now();
+  /* the vault file is public ciphertext: read it from the raw host first, so a bad
+     or expired sync key can never stop us from reading */
+  try {
+    var rr = await fetch('https://raw.githubusercontent.com/' + REPO + '/main/' + FILE + bust,
+      { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } });
+    if(rr.ok){
+      var txt = await rr.text();
+      var vv = JSON.parse(txt);
+      if(vv && vv.data) return { text: txt, sha: null, vault: vv };
+    }
+  } catch(e){}
+  if(!S.token) throw new Error('offline');
+  var r = await fetch(API + bust, {
+    headers: { 'Authorization': 'Bearer ' + S.token, 'Accept': 'application/vnd.github+json', 'Cache-Control': 'no-cache' },
     cache: 'no-store'
   });
   if(r.status === 404) return { missing: true };
@@ -243,7 +259,11 @@ function cacheGet(){ try { return localStorage.getItem(LS.cache); } catch(e){ re
 async function decryptContent(vault, kek){
   var dekRaw;
   if(vault.wrapU){
-    dekRaw = await aesDec(kek, vault.wrapU.iv, vault.wrapU.ct);
+    try {
+      dekRaw = await aesDec(kek, vault.wrapU.iv, vault.wrapU.ct);
+    } catch(e){
+      throw new Error('wrap-mismatch');
+    }
   } else if(vault.wrapT){
     var tk = await deriveTokenKey(S.token);
     dekRaw = await aesDec(tk, vault.wrapT.iv, vault.wrapT.ct);
@@ -289,8 +309,9 @@ async function setupVault(pass, token, opts){
     } else {
       S.content = { v:1, projects: [], updated: new Date().toISOString() };
     }
-  } else if(got && got.vault && got.vault.wrapU){
-    /* a real vault already exists: never overwrite it from the setup screen */
+  } else if(got && got.vault && got.vault.wrapU && !got.vault.wrapT){
+    /* a real vault exists and the server holds no recovery key:
+       never overwrite it from the setup screen */
     throw new Error('exists');
   } else {
     /* start empty */
@@ -356,7 +377,7 @@ async function restoreDevice(pass, token){
   var got = await fetchVault();
   if(got.missing) throw new Error('vault missing');
   var v = got.vault;
-  if(!v.wrapU) throw new Error('no wrap');
+  if(!v.wrapU) throw new Error('no-wrap');
   var kek = await deriveKEK(pass, v.wrapU.salt, v.iter || ITER);
   await decryptContent(v, kek);
   S.kek = kek; S.sha = got.sha; S.vault = v;
