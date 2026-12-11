@@ -1,6 +1,6 @@
 {
-  "name": "الداتا فولت",
-  "short_name": "الداتا فولت",
+  "name": "Data Vault",
+  "short_name": "Data Vault",
   "description": "مرجع المشاريع: الحالة، القرارات، اللينكات، المستني، والخطوة الجاية",
   "start_url": "./index.html",
   "scope": "./",
