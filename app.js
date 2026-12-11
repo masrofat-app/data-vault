@@ -65,6 +65,7 @@ var STR = {
   delConfirm: { ar: 'تحذف المشروع ده؟ مش هينفع نرجّعه.', en: 'Delete this project? This cannot be undone.' },
   name:       { ar: 'اسم المشروع', en: 'Project name' },
   nameEn:     { ar: 'الاسم بالإنجليزي (اختياري)', en: 'Name in English (optional)' },
+  tagField:   { ar: 'وصف قصير بيظهر تحت الاسم', en: 'Short descriptor under the name' },
   arText:     { ar: 'بالعربي', en: 'In Arabic' },
   enText:     { ar: 'بالإنجليزي (اختياري)', en: 'In English (optional)' },
   addItem:    { ar: '+ ضيف سطر', en: '+ Add a line' },
@@ -459,6 +460,7 @@ function newProject(){
   return {
     id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2,6),
     name: { ar:'', en:'' },
+    tag: { ar:'', en:'' },
     status: { ar:'', en:'' },
     decisions: [],
     links: [],
