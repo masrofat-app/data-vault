@@ -54,3 +54,32 @@ node agent/read-vault.mjs /tmp/vault.json <key path> --write content.json > /tmp
   with the agent key can re-add a bootstrap wrap (`wrapT`) so a new passcode can
   be set; the content itself is never lost.
 - New phone: same restore flow, passcode + sync key.
+
+## The one invariant: `keys.js` must match the agent key entry
+
+The app wraps the content key with the **public** half in `keys.js`. The matching **private** half is the vault entry «Data Vault agent key». If the pair drifts, the app keeps working for its owner and the agent silently loses the ability to read.
+
+Drift happens when `keys.js` is regenerated (the build script mints a new keypair whenever its local key file is missing, which it is after the vault has consumed it). Rules:
+
+- Never regenerate `keys.js` for a vault that is already in use. If you must, update the vault entry in the same step, and run `agent/read-vault.mjs` against the live `vault.json` before reporting anything.
+- The reader fails loudly on a mismatch (`AGENT KEY MISMATCH`, exit 4) with the two commands that fix it. Treat that message as the checklist.
+- Changing the owner's passcode never touches the agent wrap: that path rewrites only `wrapU` and leaves the content key and `wrapA` alone.
+
+## Attachments
+
+A project can carry files. Each one is encrypted **in the browser** with the same
+content key that unlocks the vault, before it leaves the phone, and stored in the
+repo as `files/<id>.enc`. On disk the file is `12-byte IV || AES-GCM ciphertext`.
+Nothing readable is ever uploaded, and the repo only ever holds ciphertext.
+
+- Limit: 4 MB per file. The app refuses anything larger before it uploads and says
+  the number in Arabic.
+- The metadata (name, size, mime, path, date) lives in the vault JSON, so it is
+  encrypted with everything else.
+
+Agent recipe for one attachment:
+
+```bash
+curl -s -o /tmp/f.enc https://masrofat-app.github.io/data-vault/files/<id>.enc
+node agent/read-vault.mjs /tmp/vault.json <agent-key-file> --file /tmp/f.enc --out /tmp/name.pdf
+```

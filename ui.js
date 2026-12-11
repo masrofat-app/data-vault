@@ -345,6 +345,13 @@ function viewProject(id){
   var st = tx(p.status);
   var nx = tx(p.next);
 
+  var files = (p.files || []).map(function(f){
+    return '<li><div class="row">' +
+      '<button class="link grow" data-open-file="' + esc(f.id) + '" style="text-align:start;text-decoration:none;color:#1565c0;font-size:15px">' + esc(f.name) + '</button>' +
+      '<button class="link" data-del-file="' + esc(f.id) + '">' + esc(t('remove')) + '</button></div>' +
+      '<span class="who">' + esc(humanSize(f.size || 0)) + ' · ' + dspan(f.added) + '</span></li>';
+  }).join('');
+
   $app.innerHTML =
     '<div class="card">' +
       '<div class="row"><h1 class="grow" style="margin:0">' + esc(tx(p.name) || '—') + '</h1>' + syncChip() + '</div>' +
@@ -354,6 +361,10 @@ function viewProject(id){
       sec('links', links ? '<ul class="clean">' + links + '</ul>' : '') +
       sec('waiting', waiting ? '<ul class="clean">' + waiting + '</ul>' : '') +
       sec('nextStep', nx ? '<p>' + esc(nx).replace(/\n/g,'<br>') + '</p>' : '') +
+      sec('files', files ? '<ul class="clean">' + files + '</ul>' : '') +
+      '<input type="file" id="fileInput" style="display:none" accept=".pdf,.xlsx,.xls,.docx,.doc,.csv,.png,.jpg,.jpeg,.webp,.txt">' +
+      '<button class="ghost" id="addFile" style="width:100%;margin-top:8px">' + esc(t('addFile')) + '</button>' +
+      '<div class="tiny" style="margin-top:6px">' + esc(t('fileEnc')) + '</div>' +
     '</div>' +
     '<button class="ghost" id="edit" style="width:100%">' + esc(t('edit')) + '</button>';
 
@@ -362,6 +373,46 @@ function viewProject(id){
     S.route = { name:'edit', id: p.id };
     render();
   };
+
+  var input = document.getElementById('fileInput');
+  document.getElementById('addFile').onclick = function(){ input.click(); };
+  input.onchange = async function(){
+    var f = input.files && input.files[0];
+    if(!f) return;
+    if(f.size > FILE_MAX){ alert(t('fileTooBig')); input.value = ''; return; }
+    var btn = document.getElementById('addFile');
+    if(btn){ btn.disabled = true; btn.textContent = t('uploading'); }
+    try {
+      await addFileToProject(p.id, f);
+      render();
+      toast(t('uploaded'));
+    } catch(e){
+      if(btn){ btn.disabled = false; btn.textContent = t('addFile'); }
+      toast(String(e.message) === 'too-big' ? t('fileTooBig') : t('fileFailed'));
+    }
+  };
+
+  var opens = document.querySelectorAll('[data-open-file]');
+  for(var i = 0; i < opens.length; i++){
+    opens[i].onclick = async function(){
+      var id = this.getAttribute('data-open-file');
+      var entry = (p.files || []).filter(function(x){ return x.id === id; })[0];
+      if(!entry) return;
+      this.disabled = true;
+      try { await openProjectFile(entry); }
+      catch(e){ toast(t('fileFailed')); }
+      this.disabled = false;
+    };
+  }
+  var dels = document.querySelectorAll('[data-del-file]');
+  for(var k = 0; k < dels.length; k++){
+    dels[k].onclick = async function(){
+      if(!confirm(t('delFileQ'))) return;
+      var id = this.getAttribute('data-del-file');
+      try { await removeProjectFile(p.id, id); render(); toast(t('saved')); }
+      catch(e){ toast(String(e.message)); render(); }
+    };
+  }
 }
 
 /* ---------------- edit ---------------- */

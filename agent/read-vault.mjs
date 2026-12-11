@@ -4,8 +4,11 @@
    Usage:
      node read-vault.mjs vault.json <agent-key-file>            -> prints the decrypted vault JSON
      node read-vault.mjs vault.json <agent-key-file> --write in.json > vault.json
-   The agent key file holds the RSA private key as one base64 line
-   (PKCS#8 DER). It lives in the user's Instinct vault.
+     node read-vault.mjs vault.json <agent-key-file> --file files/xx.enc --out name.pdf
+   The agent key file holds the P-256 private scalar as one base64url line.
+   It lives in the user's Instinct vault.
+   Attachments are AES-GCM with the vault content key, stored as
+   12-byte IV || ciphertext.
    ============================================================ */
 import crypto from 'crypto';
 import fs from 'fs';
@@ -39,8 +42,40 @@ const rk = await subtle.importKey('jwk', privJwk, { name: 'ECDH', namedCurve: 'P
 if (!vault.wrapA || !vault.wrapA.epk) { console.error('vault.json has no agent wrap (wrapA)'); process.exit(3); }
 const epk = await subtle.importKey('jwk', vault.wrapA.epk, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
 const wrapKey = await subtle.deriveKey({ name: 'ECDH', public: epk }, rk, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-const dekRaw = await subtle.decrypt({ name: 'AES-GCM', iv: unb64(vault.wrapA.iv) }, wrapKey, unb64(vault.wrapA.ct));
+let dekRaw;
+try {
+  dekRaw = await subtle.decrypt({ name: 'AES-GCM', iv: unb64(vault.wrapA.iv) }, wrapKey, unb64(vault.wrapA.ct));
+} catch (e) {
+  console.error(
+    'AGENT KEY MISMATCH: this key does not open ' + vaultPath + '.\n' +
+    'The app wraps the content key with the PUBLIC half in keys.js, so the private half must be the\n' +
+    'same keypair: the vault entry \u00abData Vault agent key\u00bb. If keys.js was regenerated since that\n' +
+    'entry was saved, the entry is one generation behind. Fix it with the key that matches the app:\n' +
+    '  tools vault update --kind login --name "Data Vault agent key" --password-path <file with the key>\n' +
+    '  tools vault write-file --name "Data Vault agent key" --key password --return-channel <channel>\n' +
+    'then run this reader again against the live vault.json and confirm it prints the projects.\n' +
+    'Do not regenerate keys.js to match an old key: that would make every installed app unable to read.');
+  process.exit(4);
+}
 const dek = await subtle.importKey('raw', dekRaw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+
+if (mode === '--file') {
+  const outPath = process.argv.slice(6)[0];
+  if (!inPath || !outPath) { console.error('--file needs <enc path> --out <output path>'); process.exit(2); }
+  const raw = fs.readFileSync(inPath);
+  if (raw.length < 13) { console.error('that file is too small to be an encrypted attachment'); process.exit(6); }
+  const iv = raw.subarray(0, 12);
+  const ct = raw.subarray(12);
+  try {
+    const plain = await subtle.decrypt({ name: 'AES-GCM', iv: iv }, dek, ct);
+    fs.writeFileSync(outPath, Buffer.from(plain));
+    console.log('decrypted ' + inPath + ' -> ' + outPath + ' (' + Buffer.from(plain).length + ' bytes)');
+    process.exit(0);
+  } catch (e) {
+    console.error('This attachment did not decrypt with the vault key. It was not written by this vault, or the file is truncated. Do not overwrite it; report the path.');
+    process.exit(5);
+  }
+}
 
 if (mode === '--write') {
   if (!inPath) { console.error('--write needs a content JSON path'); process.exit(2); }
@@ -52,6 +87,12 @@ if (mode === '--write') {
   vault.updated = content.updated;
   process.stdout.write(JSON.stringify(vault, null, 2) + '\n');
 } else {
-  const plain = await subtle.decrypt({ name: 'AES-GCM', iv: unb64(vault.data.iv) }, dek, unb64(vault.data.ct));
+  let plain;
+  try {
+    plain = await subtle.decrypt({ name: 'AES-GCM', iv: unb64(vault.data.iv) }, dek, unb64(vault.data.ct));
+  } catch (e) {
+    console.error('The agent wrap opened, but the content itself did not decrypt. The vault file is damaged or was written by a different vault; do not overwrite it. Report this to the parent with the vault path.');
+    process.exit(5);
+  }
   process.stdout.write(new TextDecoder().decode(plain) + '\n');
 }

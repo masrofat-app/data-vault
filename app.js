@@ -108,7 +108,17 @@ var STR = {
   agentNote:  { ar: 'المحتوى مشفّر بمفتاح مشتق من كلمة السر. اللي بيفتح اللينك بيشوف صفحة فاضية.', en: 'The content is encrypted with a key derived from your passcode. Anyone opening the link sees an empty page.' },
   resetDevice: { ar: 'إعادة الضبط على الجهاز ده', en: 'Reset this device' },
   resetQ:     { ar: 'هيمسح كلمة السر والمفتاح المتخزنين على الجهاز ده بس. المشاريع اللي على السيرفر مش هتتمسح، وهتفتحها تاني بمفتاح المزامنة.', en: 'This clears the passcode and key stored on this device only. The projects on the server are not touched; you open them again with the sync key.' },
-  openFromServer: { ar: 'افتح من السيرفر', en: 'Open from the server' }
+  openFromServer: { ar: 'افتح من السيرفر', en: 'Open from the server' },
+  files:      { ar: 'ملفات', en: 'Files' },
+  addFile:    { ar: '+ إضافة ملف', en: '+ Add a file' },
+  noFiles:    { ar: 'مفيش ملفات على المشروع ده', en: 'No files on this project' },
+  delFileQ:   { ar: 'تحذف الملف ده؟', en: 'Delete this file?' },
+  uploading:  { ar: 'بيرفع...', en: 'Uploading...' },
+  uploaded:   { ar: 'الملف اترفع', en: 'File uploaded' },
+  fileTooBig: { ar: 'الملف أكبر من الحد. أقصى حجم للملف 4 ميجا.', en: 'That file is over the limit. The limit is 4 MB per file.' },
+  fileFailed: { ar: 'الرفع ماقدرش يكمل. جرّب تاني.', en: 'The upload did not finish. Try again.' },
+  fileOpen:   { ar: 'افتح', en: 'Open' },
+  fileEnc:    { ar: 'الملفات مشفّرة على السيرفر، وبتتفتح على الجهاز بمفتاح الفولت.', en: 'Files are encrypted on the server and open on this device with the vault key.' }
 };
 
 function t(k){ var o = STR[k]; return o ? (o[S.lang] || o.ar) : k; }
@@ -454,6 +464,7 @@ function newProject(){
     links: [],
     waiting: [],
     next: { ar:'', en:'' },
+    files: [],
     updated: new Date().toISOString()
   };
 }
@@ -499,3 +510,165 @@ function setLang(l){
   if(b) b.textContent = (S.lang === 'en') ? 'ع' : 'EN';
 }
 function loadLang(){ var l = lsGet(LS.lang); if(l) setLang(l); }
+
+/* ============================================================
+   Files: encrypted in the browser with the vault content key,
+   stored in the repo as ciphertext only.
+   File layout on disk: 12-byte IV || AES-GCM ciphertext
+   ============================================================ */
+var FILE_MAX = 4 * 1024 * 1024;      /* 4 MB per file */
+var FILES_DIR = 'files/';
+
+function fileApi(path){ return 'https://api.github.com/repos/' + REPO + '/contents/' + path; }
+
+function humanSize(n){
+  if(n < 1024) return n + ' B';
+  if(n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+  return (n / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+async function putBinary(path, bytes, message){
+  if(!S.token) throw new Error('no key');
+  var sha = null;
+  try {
+    var g = await fetch(fileApi(path) + '?t=' + Date.now(), {
+      headers: { 'Authorization': 'Bearer ' + S.token, 'Accept': 'application/vnd.github+json' },
+      cache: 'no-store'
+    });
+    if(g.ok){ var gj = await g.json(); sha = gj.sha || null; }
+  } catch(e){}
+  var body = { message: message || ('file ' + path), content: b64(bytes), branch: 'main' };
+  if(sha) body.sha = sha;
+  var r = await fetch(fileApi(path), {
+    method: 'PUT',
+    headers: {
+      'Authorization': 'Bearer ' + S.token,
+      'Accept': 'application/vnd.github+json',
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body)
+  });
+  if(!r.ok){
+    var m = 'HTTP ' + r.status;
+    try { var j = await r.json(); if(j && j.message) m = j.message; } catch(e){}
+    throw new Error(m);
+  }
+  var out = await r.json();
+  return out.content && out.content.sha;
+}
+
+async function getBinary(path){
+  /* same origin first (the repo is served by Pages), API as fallback */
+  try {
+    var r = await fetch(path + '?t=' + Date.now(), { cache: 'no-store' });
+    if(r.ok) return await r.arrayBuffer();
+  } catch(e){}
+  if(S.token){
+    var g = await fetch(fileApi(path) + '?t=' + Date.now(), {
+      headers: { 'Authorization': 'Bearer ' + S.token, 'Accept': 'application/vnd.github+json' },
+      cache: 'no-store'
+    });
+    if(g.ok){ var j = await g.json(); return unb64(j.content.replace(/\n/g, '')).buffer; }
+  }
+  throw new Error('file missing');
+}
+
+async function deleteBinary(path){
+  if(!S.token) throw new Error('no key');
+  var sha = null;
+  var g = await fetch(fileApi(path) + '?t=' + Date.now(), {
+    headers: { 'Authorization': 'Bearer ' + S.token, 'Accept': 'application/vnd.github+json' },
+    cache: 'no-store'
+  });
+  if(g.ok){ var gj = await g.json(); sha = gj.sha; }
+  if(!sha) return true;
+  var r = await fetch(fileApi(path), {
+    method: 'DELETE',
+    headers: {
+      'Authorization': 'Bearer ' + S.token,
+      'Accept': 'application/vnd.github+json',
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ message: 'delete ' + path, sha: sha, branch: 'main' })
+  });
+  return r.ok;
+}
+
+async function encryptBytes(buf){
+  var iv = rnd(12);
+  var ct = await subtle.encrypt({ name: 'AES-GCM', iv: iv }, S.dek, buf);
+  var out = new Uint8Array(12 + ct.byteLength);
+  out.set(iv, 0);
+  out.set(new Uint8Array(ct), 12);
+  return out;
+}
+
+async function decryptBytes(buf){
+  var u8 = new Uint8Array(buf);
+  var iv = u8.slice(0, 12);
+  var ct = u8.slice(12);
+  return subtle.decrypt({ name: 'AES-GCM', iv: iv }, S.dek, ct);
+}
+
+async function addFileToProject(projectId, file){
+  var p = findProject(projectId);
+  if(!p) throw new Error('no project');
+  if(file.size > FILE_MAX) throw new Error('too-big');
+  if(!S.token) throw new Error('no key');
+  var buf = await file.arrayBuffer();
+  var enc = await encryptBytes(buf);
+  var id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  var path = FILES_DIR + id + '.enc';
+  await putBinary(path, enc, 'file: ' + (file.name || 'file'));
+  if(!p.files) p.files = [];
+  p.files.push({
+    id: id,
+    name: file.name || 'file',
+    size: file.size,
+    mime: file.type || 'application/octet-stream',
+    path: path,
+    added: new Date().toISOString()
+  });
+  p.updated = new Date().toISOString();
+  S.dirty = true;
+  await saveContent();
+  S.dirty = false;
+  return true;
+}
+
+async function openProjectFile(entry){
+  var buf = await getBinary(entry.path);
+  var plain = await decryptBytes(buf);
+  var blob = new Blob([plain], { type: entry.mime || 'application/octet-stream' });
+  var url = URL.createObjectURL(blob);
+  var isView = /^image\//.test(entry.mime) || entry.mime === 'application/pdf';
+  if(isView){
+    var w = window.open(url, '_blank');
+    if(!w){
+      var a = document.createElement('a');
+      a.href = url; a.download = entry.name;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+  } else {
+    var a2 = document.createElement('a');
+    a2.href = url; a2.download = entry.name;
+    document.body.appendChild(a2); a2.click(); a2.remove();
+  }
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 60000);
+}
+
+async function removeProjectFile(projectId, fileId){
+  var p = findProject(projectId);
+  if(!p || !p.files) return;
+  var entry = null;
+  p.files = p.files.filter(function(f){ if(f.id === fileId){ entry = f; return false; } return true; });
+  p.updated = new Date().toISOString();
+  S.dirty = true;
+  try {
+    if(entry && entry.path) await deleteBinary(entry.path);
+    await saveContent();
+    S.dirty = false;
+  } catch(e){
+    throw e;
+  }
+}
