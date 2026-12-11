@@ -272,6 +272,56 @@ function dspan(iso){
   return '<span dir="ltr" style="unicode-bidi:isolate;display:inline-block">' + esc(fmtDate(iso)) + '</span>';
 }
 
+function taskNum(p){
+  var cands = [];
+  if(p && p.name){ if(p.name.ar) cands.push(p.name.ar); if(p.name.en) cands.push(p.name.en); }
+  for(var i = 0; i < cands.length; i++){
+    var m = String(cands[i]).match(/^\s*task\s*[#-]?\s*(\d+)/i);
+    if(m) return parseInt(m[1], 10);
+  }
+  return null;
+}
+
+function sortSiblings(list){
+  var arr = list.slice();
+  arr.sort(function(a, b){
+    var ao = (typeof a.order === 'number'), bo = (typeof b.order === 'number');
+    if(ao && bo) return a.order - b.order;
+    if(ao) return -1;
+    if(bo) return 1;
+    var an = taskNum(a), bn = taskNum(b);
+    if(an !== null && bn !== null) return an - bn;
+    if(an !== null) return -1;
+    if(bn !== null) return 1;
+    return 0;
+  });
+  return arr;
+}
+
+function siblingsOf(p){
+  return sortSiblings(((S.content && S.content.projects) || []).filter(function(x){
+    return (x.parent || '') === (p.parent || '');
+  }));
+}
+
+async function moveProject(id, dir){
+  var p = findProject(id);
+  if(!p) return;
+  var sib = siblingsOf(p);
+  var i = -1;
+  for(var k = 0; k < sib.length; k++) if(sib[k].id === id) i = k;
+  if(i < 0) return;
+  var j = dir === 'up' ? i - 1 : i + 1;
+  if(j < 0 || j >= sib.length) return;
+  var tmp = sib[i]; sib[i] = sib[j]; sib[j] = tmp;
+  for(var n = 0; n < sib.length; n++) sib[n].order = n;
+  p.updated = new Date().toISOString();
+  S.dirty = true;
+  render();
+  try { await saveContent(); S.dirty = false; render(); toast(t('saved')); }
+  catch(e){ toast(String(e.message)); }
+}
+
 function viewList(){
   var ps = (S.content && S.content.projects) || [];
   var out = '<div class="card">' +
@@ -305,11 +355,11 @@ function viewList(){
         '<div class="st">' + esc(st) + '</div>' +
         '<div class="meta">' + esc(t('updated')) + ' ' + dspan(p.updated) + '</div>' +
       '</button>';
-      var cs = kids[p.id] || [];
+      var cs = sortSiblings(kids[p.id] || []);
       for(var k = 0; k < cs.length; k++) html += projRow(cs[k], depth + 1);
       return html;
     }
-    var roots = kids[''] || [];
+    var roots = sortSiblings(kids[''] || []);
     for(var r = 0; r < roots.length; r++) out += projRow(roots[r], 0);
   }
   out += '<button class="ghost" id="add" style="width:100%;margin-top:4px">+ ' + esc(t('newProject')) + '</button>' +
@@ -404,6 +454,9 @@ function viewProject(id){
     '<div class="card">' +
       (crumb ? '<div class="tiny">' + esc(t('subOf')) + ' ' + crumb + '</div>' : '') +
       '<div class="row"><h1 class="grow" style="margin:0">' + esc(tx(p.name) || '—') + '</h1>' + syncChip() + '</div>' +
+      (siblingsOf(p).length > 1 ? '<div class="tiny" style="margin-top:4px">' + esc(t('orderLabel')) + ' ' +
+        '<button class="link" data-move="up" style="font-size:13px;padding:0">↑ ' + esc(t('moveUp')) + '</button>' +
+        ' · <button class="link" data-move="down" style="font-size:13px;padding:0">↓ ' + esc(t('moveDown')) + '</button></div>' : '') +
       '<div class="tiny">' + esc(t('updated')) + ' ' + dspan(p.updated) + '</div>' +
       sec('status', st ? '<p>' + esc(st).replace(/\n/g,'<br>') + '</p>' : '') +
       sec('decisions', decisions ? '<ul class="clean">' + decisions + '</ul>' : '') +
@@ -453,6 +506,10 @@ function viewProject(id){
       catch(e){ toast(t('fileFailed')); }
       this.disabled = false;
     };
+  }
+  var mv = document.querySelectorAll('[data-move]');
+  for(var mi = 0; mi < mv.length; mi++){
+    mv[mi].onclick = function(){ moveProject(p.id, this.getAttribute('data-move')); };
   }
   var gos = document.querySelectorAll('[data-goto]');
   for(var g = 0; g < gos.length; g++){
