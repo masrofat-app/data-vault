@@ -455,10 +455,10 @@ function viewProject(id){
     '<div class="card">' +
       (crumb ? '<div class="tiny">' + esc(t('subOf')) + ' ' + crumb + '</div>' : '') +
       '<div class="row"><h1 class="grow" style="margin:0">' + esc(tx(p.name) || '—') + '</h1>' + syncChip() + '</div>' +
-      (siblingsOf(p).length > 1 ? '<div class="tiny" style="margin-top:4px">' + esc(t('orderLabel')) + ' ' +
+      '<div class="tiny">' + esc(t('updated')) + ' ' + dspan(p.updated) + '</div>' +
+      (siblingsOf(p).length > 1 ? '<div class="tiny" style="margin:6px 0 2px">' + esc(t('orderLabel')) + ' ' +
         '<button class="link" data-move="up" style="font-size:13px;padding:0">↑ ' + esc(t('moveUp')) + '</button>' +
         ' · <button class="link" data-move="down" style="font-size:13px;padding:0">↓ ' + esc(t('moveDown')) + '</button></div>' : '') +
-      '<div class="tiny">' + esc(t('updated')) + ' ' + dspan(p.updated) + '</div>' +
       sec('status', st ? '<p>' + esc(st).replace(/\n/g,'<br>') + '</p>' : '') +
       sec('decisions', decisions ? '<ul class="clean">' + decisions + '</ul>' : '') +
       sec('links', links ? '<ul class="clean">' + links + '</ul>' : '') +
