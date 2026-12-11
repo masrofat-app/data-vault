@@ -1,4 +1,4 @@
-var CACHE = 'datavault-v12';
+var CACHE = 'datavault-v13';
 var ASSETS = ['./','./index.html','./app.js','./keys.js','./ui.js','./manifest.json',
   './icon-192.png','./icon-512.png','./icon-maskable-192.png','./icon-maskable-512.png',
   './apple-touch-icon.png'];
