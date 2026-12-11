@@ -416,7 +416,8 @@ function viewProject(id){
     }
     if(!l.url) return lab ? '<li>' + esc(lab) + '</li>' : '';
     return '<li><a class="lnk" href="' + esc(safeUrl(l.url)) + '" target="_blank" rel="noopener">' +
-           esc(lab || l.url) + '</a></li>';
+           esc(lab || l.url) + '</a>' +
+           (l.showUrl ? '<span class="who" dir="ltr" style="word-break:break-all">' + esc(l.url) + '</span>' : '') + '</li>';
   }).join('');
   var waiting = (p.waiting || []).map(function(w){
     var what = tx(w.what), who = tx(w.who);
