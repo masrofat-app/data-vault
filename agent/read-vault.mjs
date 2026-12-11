@@ -60,7 +60,8 @@ try {
 const dek = await subtle.importKey('raw', dekRaw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 
 if (mode === '--file') {
-  const outPath = process.argv.slice(6)[0];
+  const outIdx = process.argv.indexOf('--out');
+  const outPath = outIdx > 0 ? process.argv[outIdx + 1] : null;
   if (!inPath || !outPath) { console.error('--file needs <enc path> --out <output path>'); process.exit(2); }
   const raw = fs.readFileSync(inPath);
   if (raw.length < 13) { console.error('that file is too small to be an encrypted attachment'); process.exit(6); }
