@@ -193,17 +193,9 @@ function authClear(){ lsDel(LS.auth); }
 /* ---------- vault file ---------- */
 async function fetchVault(){
   var bust = '?t=' + Date.now();
-  /* read the public vault file from the same origin the page came from:
-     no CORS, no Authorization header, only a cache-buster */
-  try {
-    var rr = await fetch(FILE + bust, { cache: 'no-store' });
-    if(rr.ok){
-      var txt = await rr.text();
-      var vv = JSON.parse(txt);
-      if(vv && vv.data) return { text: txt, sha: null, vault: vv };
-    }
-  } catch(e){}
-  /* fallback: the contents API (also gives us the sha we need to write) */
+  /* with a sync key we read through the contents API: it is always fresh and it
+     hands us the sha we need to write. The same-origin public file is the fallback
+     for a device with no key (and for a network that only reaches the page host). */
   if(S.token){
     try {
       var r = await fetch(API + bust, {
@@ -218,6 +210,14 @@ async function fetchVault(){
       }
     } catch(e){}
   }
+  try {
+    var rr = await fetch(FILE + bust, { cache: 'no-store' });
+    if(rr.ok){
+      var txt = await rr.text();
+      var vv = JSON.parse(txt);
+      if(vv && vv.data) return { text: txt, sha: null, vault: vv };
+    }
+  } catch(e){}
   throw new Error('offline');
 }
 
@@ -378,6 +378,17 @@ async function loadFromServer(kek){
     got = { text: c, sha: S.sha, vault: JSON.parse(c) };
   }
   if(got.missing) throw new Error('vault missing');
+  /* a host cache can serve an older copy than this device already has: never go
+     backwards over what is stored here */
+  try {
+    var c = cacheGet();
+    if(c){
+      var cv = JSON.parse(c);
+      if(cv && cv.updated && got.vault.updated && String(cv.updated) > String(got.vault.updated)){
+        got = { text: c, sha: got.sha, vault: cv };
+      }
+    }
+  } catch(e){}
   S.sha = got.sha || S.sha;
   S.vault = got.vault;
   cachePut(got.text);
