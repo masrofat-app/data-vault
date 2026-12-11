@@ -284,15 +284,33 @@ function viewList(){
   if(!ps.length){
     out += '<div class="card center"><p class="section-empty">' + esc(t('noProjects')) + '</p></div>';
   } else {
-    ps.forEach(function(p){
+    var byId = {};
+    for(var pi = 0; pi < ps.length; pi++) byId[ps[pi].id] = ps[pi];
+    var kids = {};
+    for(var pj = 0; pj < ps.length; pj++){
+      var p = ps[pj];
+      var par = (p.parent && byId[p.parent] && p.parent !== p.id) ? p.parent : '';
+      if(!kids[par]) kids[par] = [];
+      kids[par].push(p);
+    }
+    var seen = {};
+    function projRow(p, depth){
+      if(seen[p.id]) return '';
+      seen[p.id] = 1;
       var st = tx(p.status) || t('empty');
-      out += '<button class="proj" data-open="' + esc(p.id) + '">' +
+      var html = '<button class="proj' + (depth ? ' child' : '') + '" data-open="' + esc(p.id) + '"' +
+          (depth ? ' style="margin-inline-start:' + (depth * 16) + 'px"' : '') + '>' +
         '<div class="name">' + esc(tx(p.name) || '—') + '</div>' +
         (tx(p.tag) ? '<div class="tag">' + esc(tx(p.tag)) + '</div>' : '') +
         '<div class="st">' + esc(st) + '</div>' +
         '<div class="meta">' + esc(t('updated')) + ' ' + dspan(p.updated) + '</div>' +
       '</button>';
-    });
+      var cs = kids[p.id] || [];
+      for(var k = 0; k < cs.length; k++) html += projRow(cs[k], depth + 1);
+      return html;
+    }
+    var roots = kids[''] || [];
+    for(var r = 0; r < roots.length; r++) out += projRow(roots[r], 0);
   }
   out += '<button class="ghost" id="add" style="width:100%;margin-top:4px">+ ' + esc(t('newProject')) + '</button>' +
          '<div class="center" style="margin-top:14px"><button class="link" id="settings">' + esc(t('settings')) + '</button></div>';
@@ -359,6 +377,13 @@ function viewProject(id){
   var st = tx(p.status);
   var nx = tx(p.next);
 
+  var par = (p.parent && findProject(p.parent)) ? findProject(p.parent) : null;
+  var kidsOf = ((S.content && S.content.projects) || []).filter(function(x){ return x.parent === p.id && x.id !== p.id; });
+  var kidsHtml = kidsOf.map(function(c){
+    return '<li><button class="link" data-goto="' + esc(c.id) + '" style="font-size:15px;padding:0;text-align:start">' + esc(tx(c.name) || '—') + '</button>' +
+      (tx(c.tag) ? '<span class="who">' + esc(tx(c.tag)) + '</span>' : '') + '</li>';
+  }).join('');
+
   var files = (p.files || []).map(function(f){
     return '<li><div class="row">' +
       '<button class="link grow" data-open-file="' + esc(f.id) + '" style="text-align:start;text-decoration:none;color:#1565c0;font-size:15px">' + esc(f.name) + '</button>' +
@@ -368,11 +393,13 @@ function viewProject(id){
 
   $app.innerHTML =
     '<div class="card">' +
+      (par ? '<div class="tiny">' + esc(t('subOf')) + ' <button class="link" data-goto="' + esc(par.id) + '" style="font-size:13px;padding:0">‹ ' + esc(tx(par.name) || '—') + '</button></div>' : '') +
       '<div class="row"><h1 class="grow" style="margin:0">' + esc(tx(p.name) || '—') + '</h1>' + syncChip() + '</div>' +
       '<div class="tiny">' + esc(t('updated')) + ' ' + dspan(p.updated) + '</div>' +
       sec('status', st ? '<p>' + esc(st).replace(/\n/g,'<br>') + '</p>' : '') +
       sec('decisions', decisions ? '<ul class="clean">' + decisions + '</ul>' : '') +
       sec('links', links ? '<ul class="clean">' + links + '</ul>' : '') +
+      (kidsHtml ? sec('subProjects', '<ul class="clean">' + kidsHtml + '</ul>') : '') +
       sec('waiting', waiting ? '<ul class="clean">' + waiting + '</ul>' : '') +
       sec('nextStep', nx ? '<p>' + esc(nx).replace(/\n/g,'<br>') + '</p>' : '') +
       sec('files', files ? '<ul class="clean">' + files + '</ul>' : '') +
@@ -450,6 +477,29 @@ function biInputs(path, val, labelKey, multi){
     '<label class="small">' + esc(t('enText')) + '</label>' + one('en','ltr',v.en);
 }
 
+function isDescendant(candidateId, ofId){
+  var cur = findProject(candidateId);
+  var guard = 0;
+  while(cur && cur.parent && guard++ < 200){
+    if(cur.parent === ofId) return true;
+    cur = findProject(cur.parent);
+  }
+  return false;
+}
+
+function parentPicker(d){
+  var ps = (S.content && S.content.projects) || [];
+  var opts = '<option value="">' + esc(t('noParent')) + '</option>';
+  for(var i = 0; i < ps.length; i++){
+    var p = ps[i];
+    if(p.id === d.id) continue;
+    if(d.id && isDescendant(p.id, d.id)) continue;
+    opts += '<option value="' + esc(p.id) + '"' + (d.parent === p.id ? ' selected' : '') + '>' + esc(tx(p.name) || '—') + '</option>';
+  }
+  return '<label for="parentSel">' + esc(t('parentProject')) + '</label>' +
+    '<select id="parentSel" dir="rtl">' + opts + '</select>';
+}
+
 function viewEdit(id){
   var d = S.draft || (id ? JSON.parse(JSON.stringify(findProject(id))) : newProject());
   S.draft = d;
@@ -457,6 +507,7 @@ function viewEdit(id){
     '<h1 style="margin-bottom:10px">' + esc(id ? t('edit') : t('newProject')) + '</h1>' +
     biInputs('name', d.name, 'name') +
     biInputs('tag', d.tag, 'tagField') +
+    parentPicker(d) +
     '<h3>' + esc(t('status')) + '</h3>' + biInputs('status', d.status, 'status', true) +
     '<h3>' + esc(t('decisions')) + '</h3><div id="dec"></div>' +
     '<button class="link" id="addDec">' + esc(t('addItem')) + '</button>' +
@@ -569,7 +620,10 @@ function collect(){
 async function doSaveProject(){
   collect();
   var d = S.draft;
+  var sel = document.getElementById('parentSel');
+  if(sel) d.parent = sel.value || '';
   if(!(d.name && (d.name.ar || d.name.en))){ S.err = t('name'); render(); return; }
+  if(d.parent && (d.parent === d.id || isDescendant(d.parent, d.id))){ S.err = t('parentCycle'); render(); return; }
   d.updated = new Date().toISOString();
   var exists = false;
   for(var i=0;i<S.content.projects.length;i++){
