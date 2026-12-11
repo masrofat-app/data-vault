@@ -299,7 +299,7 @@ function viewList(){
       seen[p.id] = 1;
       var st = tx(p.status) || t('empty');
       var html = '<button class="proj' + (depth ? ' child' : '') + '" data-open="' + esc(p.id) + '"' +
-          (depth ? ' style="margin-inline-start:' + (depth * 16) + 'px"' : '') + '>' +
+          (depth ? ' style="margin-inline-start:' + (depth * 16) + 'px;width:calc(100% - ' + (depth * 16) + 'px)"' : '') + '>' +
         '<div class="name">' + esc(tx(p.name) || '—') + '</div>' +
         (tx(p.tag) ? '<div class="tag">' + esc(tx(p.tag)) + '</div>' : '') +
         '<div class="st">' + esc(st) + '</div>' +
