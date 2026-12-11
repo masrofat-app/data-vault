@@ -288,6 +288,7 @@ function viewList(){
       var st = tx(p.status) || t('empty');
       out += '<button class="proj" data-open="' + esc(p.id) + '">' +
         '<div class="name">' + esc(tx(p.name) || '—') + '</div>' +
+        (tx(p.tag) ? '<div class="tag">' + esc(tx(p.tag)) + '</div>' : '') +
         '<div class="st">' + esc(st) + '</div>' +
         '<div class="meta">' + esc(t('updated')) + ' ' + dspan(p.updated) + '</div>' +
       '</button>';
@@ -434,6 +435,7 @@ function viewEdit(id){
   var out = '<div class="card">' +
     '<h1 style="margin-bottom:10px">' + esc(id ? t('edit') : t('newProject')) + '</h1>' +
     biInputs('name', d.name, 'name') +
+    biInputs('tag', d.tag, 'tagField') +
     '<h3>' + esc(t('status')) + '</h3>' + biInputs('status', d.status, 'status', true) +
     '<h3>' + esc(t('decisions')) + '</h3><div id="dec"></div>' +
     '<button class="link" id="addDec">' + esc(t('addItem')) + '</button>' +
