@@ -176,9 +176,14 @@ async function doSetup(){
       S.err = (S.lang==='en' ? 'A vault already exists for this account. Use "Restore on this device" below.' : 'فيه ملف داتا فولت موجود بالفعل. استخدم «استعادة على الجهاز ده» تحت.');
       render(); return;
     }
-    if(m.indexOf('token-mismatch') >= 0){
-      S.mismatch = true;
+    if(m.indexOf('token-mismatch') >= 0){      S.mismatch = true;
       S.err = (S.lang==='en' ? 'This key does not open the starting copy. Paste the key from your link, or start empty and the projects can be restored later.' : 'المفتاح ده مش بيفتح النسخة الأولية. الزق المفتاح اللي جالك في اللينك، أو ابدأ فاضي والمشاريع تترجع بعدين.');
+      render(); return;
+    }
+    if(m.indexOf('offline') >= 0 || m.indexOf('Failed to fetch') >= 0 || m.indexOf('NetworkError') >= 0 || m.indexOf('Load failed') >= 0){
+      S.err = (S.lang==='en'
+        ? 'No connection to the server. Check your internet and try again. Nothing was saved.'
+        : 'مش قادرين نوصل بالسيرفر. اتأكد من النت وجرّب تاني. مفيش حاجة اتخزنت.');
       render(); return;
     }
     S.err = (m.indexOf('401') >= 0 || m.indexOf('Bad credentials') >= 0) ? t('tokBad') : m;

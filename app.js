@@ -193,31 +193,44 @@ function authClear(){ lsDel(LS.auth); }
 /* ---------- vault file ---------- */
 async function fetchVault(){
   var bust = '?t=' + Date.now();
-  /* the vault file is public ciphertext: read it from the raw host first, so a bad
-     or expired sync key can never stop us from reading */
+  /* read the public vault file from the same origin the page came from:
+     no CORS, no Authorization header, only a cache-buster */
   try {
-    var rr = await fetch('https://raw.githubusercontent.com/' + REPO + '/main/' + FILE + bust,
-      { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } });
+    var rr = await fetch(FILE + bust, { cache: 'no-store' });
     if(rr.ok){
       var txt = await rr.text();
       var vv = JSON.parse(txt);
       if(vv && vv.data) return { text: txt, sha: null, vault: vv };
     }
   } catch(e){}
-  if(!S.token) throw new Error('offline');
-  var r = await fetch(API + bust, {
-    headers: { 'Authorization': 'Bearer ' + S.token, 'Accept': 'application/vnd.github+json', 'Cache-Control': 'no-cache' },
-    cache: 'no-store'
-  });
-  if(r.status === 404) return { missing: true };
-  if(!r.ok){
-    var msg = 'HTTP ' + r.status;
-    try { var j = await r.json(); if(j && j.message) msg = j.message; } catch(e){}
-    throw new Error(msg);
+  /* fallback: the contents API (also gives us the sha we need to write) */
+  if(S.token){
+    try {
+      var r = await fetch(API + bust, {
+        headers: { 'Authorization': 'Bearer ' + S.token, 'Accept': 'application/vnd.github+json' },
+        cache: 'no-store'
+      });
+      if(r.status === 404) return { missing: true };
+      if(r.ok){
+        var j = await r.json();
+        var t2 = dec(unb64(j.content.replace(/\n/g, '')));
+        return { text: t2, sha: j.sha, vault: JSON.parse(t2) };
+      }
+    } catch(e){}
   }
-  var j = await r.json();
-  var txt = dec(unb64(j.content.replace(/\n/g, '')));
-  return { text: txt, sha: j.sha, vault: JSON.parse(txt) };
+  throw new Error('offline');
+}
+
+async function apiSha(){
+  if(!S.token) return null;
+  try {
+    var r = await fetch(API + '?t=' + Date.now(), {
+      headers: { 'Authorization': 'Bearer ' + S.token, 'Accept': 'application/vnd.github+json' },
+      cache: 'no-store'
+    });
+    if(r.ok){ var j = await r.json(); return j.sha || null; }
+  } catch(e){}
+  return null;
 }
 
 async function putVault(text, sha, message){
@@ -332,6 +345,7 @@ async function setupVault(pass, token, opts){
   S.token = token;
   S.vault = vault;
   var text = await encryptContent();
+  if(!S.sha) S.sha = await apiSha();
   var sha = await putVault(text, S.sha, 'vault: created');
   S.sha = sha;
   S.vault = JSON.parse(text);
@@ -394,6 +408,7 @@ async function changePasscode(pass){
   S.kek = kek;
   authSave({ v:1, salt: salt, iter: ITER, tok: await aesEnc(kek, enc(S.token)) });
   var text = await encryptContent();
+  if(!S.sha) S.sha = await apiSha();
   S.sha = await putVault(text, S.sha, 'vault: passcode changed');
   S.vault = JSON.parse(text);
   cachePut(text);
@@ -402,6 +417,7 @@ async function changePasscode(pass){
 async function saveContent(){
   var text = await encryptContent();
   try {
+    if(!S.sha) S.sha = await apiSha();
     S.sha = await putVault(text, S.sha, 'vault: ' + (S.content.projects.length) + ' projects');
     S.vault = JSON.parse(text);
     cachePut(text);
