@@ -455,6 +455,7 @@ function viewProject(id){
     '<div class="card">' +
       (crumb ? '<div class="tiny">' + esc(t('subOf')) + ' ' + crumb + '</div>' : '') +
       '<div class="row"><h1 class="grow" style="margin:0">' + esc(tx(p.name) || '—') + '</h1>' + syncChip() + '</div>' +
+      (tx(p.tag) ? '<div class="tag" style="font-size:13px;color:#667085;margin-top:2px">' + esc(tx(p.tag)) + '</div>' : '') +
       '<div class="tiny">' + esc(t('updated')) + ' ' + dspan(p.updated) + '</div>' +
       (siblingsOf(p).length > 1 ? '<div class="tiny" style="margin:6px 0 2px">' + esc(t('orderLabel')) + ' ' +
         '<button class="link" data-move="up" style="font-size:13px;padding:0">↑ ' + esc(t('moveUp')) + '</button>' +
