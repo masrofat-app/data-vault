@@ -334,6 +334,18 @@ function viewProject(id){
   var links = (p.links || []).map(function(l){
     if(!l) return '';
     var lab = tx(l.label);
+    if(l.projects && l.projects.length){
+      var names = l.projects.map(function(pid){
+        var tp = findProject(pid);
+        if(!tp) return '';
+        return '<button class="link" data-goto="' + esc(pid) + '" style="font-size:15px;padding:0;vertical-align:baseline">' + esc(tx(tp.name)) + '</button>';
+      }).filter(function(s){ return !!s; }).join('، ');
+      if(!names) return '';
+      return '<li>' + (lab ? esc(lab) + ' ' : '') + names + '</li>';
+    }
+    if(l.project && findProject(l.project)){
+      return '<li><button class="link" data-goto="' + esc(l.project) + '" style="font-size:15px;padding:0;text-align:start">' + esc(lab) + '</button></li>';
+    }
     if(!l.url) return lab ? '<li>' + esc(lab) + '</li>' : '';
     return '<li><a class="lnk" href="' + esc(safeUrl(l.url)) + '" target="_blank" rel="noopener">' +
            esc(lab || l.url) + '</a></li>';
@@ -404,6 +416,15 @@ function viewProject(id){
       try { await openProjectFile(entry); }
       catch(e){ toast(t('fileFailed')); }
       this.disabled = false;
+    };
+  }
+  var gos = document.querySelectorAll('[data-goto]');
+  for(var g = 0; g < gos.length; g++){
+    gos[g].onclick = function(){
+      var target = this.getAttribute('data-goto');
+      if(!findProject(target)) return;
+      S.route = { name:'project', id: target };
+      render();
     };
   }
   var dels = document.querySelectorAll('[data-del-file]');
