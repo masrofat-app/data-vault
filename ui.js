@@ -47,7 +47,10 @@ function viewLock(){
       '<p class="muted">' + esc(t('lockTitle')) + '</p></div>' +
       '<div class="card">' +
         '<label for="pc">' + esc(t('passcode')) + '</label>' +
-        '<input id="pc" type="password" inputmode="text" autocomplete="current-password" dir="ltr">' +
+        '<div style="display:flex;gap:8px;align-items:stretch">' +
+          '<input id="pc" type="password" inputmode="text" autocomplete="current-password" dir="ltr" style="flex:1" value="' + esc(S.pcKeep || '') + '">' +
+          '<button class="ghost" id="peek" type="button" style="padding:0 12px;font-size:14px">' + esc(S.lang === 'en' ? 'Show' : 'إظهار') + '</button>' +
+        '</div>' +
         (S.err ? '<div class="err">' + esc(S.err) + '</div>' : '') +
         '<button class="primary" id="go">' + esc(t('open')) + '</button>' +
         (S.errKind ? '<div class="note" style="margin-top:12px">' +
@@ -63,6 +66,13 @@ function viewLock(){
     '</div>';
   var pc = document.getElementById('pc');
   setTimeout(function(){ try{ pc.focus(); }catch(e){} }, 120);
+  var pk = document.getElementById('peek');
+  if(pk) pk.onclick = function(){
+    var show = pc.type === 'password';
+    pc.type = show ? 'text' : 'password';
+    pk.textContent = show ? (S.lang === 'en' ? 'Hide' : 'إخفاء') : (S.lang === 'en' ? 'Show' : 'إظهار');
+    try { pc.focus(); }catch(e){}
+  };
   document.getElementById('go').onclick = doUnlock;
   pc.onkeydown = function(e){ if(e.key === 'Enter') doUnlock(); };
   var rb = document.getElementById('reset');
@@ -76,7 +86,7 @@ function resetDevice(){
   if(!confirm(t('resetQ'))) return;
   authClear(); lsDel(LS.cache); lsDel(LS.pending);
   S.token = null; S.kek = null; S.dek = null; S.content = null; S.sha = null;
-  S.vault = null; S.err = null; S.errKind = null; S.draft = null;
+  S.vault = null; S.err = null; S.errKind = null; S.draft = null; S.pcKeep = null;
   S.route = { name:'setup' };
   render();
 }
@@ -99,12 +109,30 @@ async function doUnlock(){
   try {
     await unlockDevice(v);
     FAILS = 0;
+    S.pcKeep = null;
     S.route = { name:'list' };
     render();
+    if(S.authRepaired){
+      S.authRepaired = false;
+      toast(S.lang === 'en'
+        ? 'Opened. This device is set up with your passcode again.'
+        : 'فتح. الجهاز ده اتظبط على كلمة السر تاني.');
+    } else if(S.needsToken){
+      S.needsToken = false;
+      toast(S.lang === 'en'
+        ? 'Opened. To save edits, type the sync key again in Settings.'
+        : 'فتح. عشان التعديلات تتحفظ، اكتب مفتاح المزامنة تاني من الإعدادات.');
+    }
   } catch(e){
     FAILS++;
+    S.pcKeep = v;
     var m = String(e.message);
-    if(m.indexOf('wrap-mismatch') >= 0){
+    if(m.indexOf('offline') >= 0 || m.indexOf('Failed to fetch') >= 0 || m.indexOf('NetworkError') >= 0 || m.indexOf('Load failed') >= 0){
+      S.errKind = 'net';
+      S.err = (S.lang === 'en'
+        ? 'No connection to the server. The passcode was not checked. Check your internet and try again.'
+        : 'مش قادرين نوصل بالسيرفر. كلمة السر مااتفحصتش. اتأكد من النت وجرّب تاني.');
+    } else if(m.indexOf('wrap-mismatch') >= 0){
       S.errKind = 'mismatch';
       S.err = (S.lang==='en'
         ? 'That passcode is right for this device, but the vault on the server is locked with a different passcode.'
@@ -250,7 +278,7 @@ function viewRestore(){
         S.err = (S.lang==='en'
           ? 'The file on the server is not locked with a passcode, so there is nothing to restore with a passcode. Go back and use "Reset this device", then set up again with the sync key.'
           : 'الملف اللي على السيرفر مش متقفل بكلمة سر، فمفيش حاجة تتعمل استعادة بكلمة سر. ارجع واستخدم «إعادة الضبط على الجهاز ده»، وبعدها ابدأ بمفتاح المزامنة.');
-      } else if(m2.indexOf('operation') >= 0 || m2.indexOf('decrypt') >= 0 || m2.indexOf('wrap-mismatch') >= 0){
+      } else if(m2.indexOf('wrong-pass') >= 0 || m2.indexOf('operation') >= 0 || m2.indexOf('OperationError') >= 0 || m2.indexOf('decrypt') >= 0 || m2.indexOf('wrap-mismatch') >= 0){
         S.err = t('wrongPass');
       } else {
         S.err = m2;
@@ -262,6 +290,7 @@ function viewRestore(){
 
 /* ---------------- list ---------------- */
 function syncChip(){
+  if(!S.token) return '<span class="badge">' + esc(S.lang === 'en' ? 'Sync key needed' : 'محتاج مفتاح المزامنة') + '</span>';
   if(S.offline) return '<span class="badge">' + esc(t('offlineMsg')) + '</span>';
   if(S.dirty) return '<span class="badge">' + esc(t('unsynced')) + '</span>';
   return '<span class="badge">' + esc(t('synced')) + '</span>';
@@ -771,7 +800,10 @@ function viewSettings(){
     this.disabled = true;
     try {
       S.token = nt;
-      var a = authLoad();
+      var a = authLoad() || { v:1 };
+      a.v = 1;
+      a.salt = S.vault.wrapU.salt;          /* keep the device copy on the vault's own salt */
+      a.iter = S.vault.iter || ITER;
       a.tok = await aesEnc(S.kek, enc(nt));
       authSave(a);
       await loadFromServer(S.kek);
@@ -820,7 +852,7 @@ function viewSettings(){
 /* ---------------- boot ---------------- */
 function lockNow(){
   S.dek = null; S.kek = null; S.token = null; S.content = null;
-  S.draft = null; S.err = null;
+  S.draft = null; S.err = null; S.pcKeep = null;
   S.route = { name:'lock' };
   render();
 }

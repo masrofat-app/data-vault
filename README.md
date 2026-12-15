@@ -54,6 +54,12 @@ node agent/read-vault.mjs /tmp/vault.json <key path> --write content.json > /tmp
   with the agent key can re-add a bootstrap wrap (`wrapT`) so a new passcode can
   be set; the content itself is never lost.
 - New phone: same restore flow, passcode + sync key.
+- The vault file is the authority on the passcode. If the copy stored in a
+  browser is stale (passcode changed or the vault set up again in another
+  browser), the lock screen checks the file with the passcode typed and, when
+  the file opens, rebuilds the device copy instead of saying the passcode is
+  wrong. If that browser cannot read its stored sync key, it opens read-only and
+  says so; typing the sync key again in Settings restores saving.
 
 ## The one invariant: `keys.js` must match the agent key entry
 

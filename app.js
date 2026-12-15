@@ -374,14 +374,108 @@ async function setupVault(pass, token, opts){
 }
 
 /* unlock an existing device */
+/* A passcode typed on an Arabic keyboard can carry Arabic-Indic digits (١٢٣)
+   where the same keys give 1 2 3 on a Latin one. Try what was typed, then the
+   folded and trimmed forms, so a passcode the vault accepts is never refused
+   over how the keyboard spelled it. */
+function passVariants(pass){
+  var raw = String(pass == null ? '' : pass);
+  var out = [];
+  function add(v){ if(v && out.indexOf(v) < 0) out.push(v); }
+  add(raw);
+  add(raw.replace(/[\u0660-\u0669]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 1632 + 48); }));
+  add(raw.replace(/[\u06F0-\u06F9]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 1776 + 48); }));
+  add(raw.trim());
+  return out;
+}
+
+/* Open the vault with a passcode.
+   This device's stored copy is a shortcut, not the truth: the passcode that
+   counts is the one that opens wrapU in vault.json. If the stored copy is stale
+   (the passcode was changed or the vault was set up again in another browser, or
+   a passcode change did not reach the server), the file still opens with the
+   right passcode, so rebuild the device copy from it instead of reporting the
+   passcode as wrong. */
 async function unlockDevice(pass){
   var a = authLoad();
   if(!a) throw new Error('no auth');
-  var kek = await deriveKEK(pass, a.salt, a.iter);
-  var tokRaw = await aesDec(kek, a.tok.iv, a.tok.ct);   /* throws on wrong passcode */
-  S.token = dec(tokRaw);
+  var variants = passVariants(pass);
+  var deviceMismatch = null;
+  for(var i=0;i<variants.length;i++){
+    var kek;
+    try { kek = await deriveKEK(variants[i], a.salt, a.iter); } catch(e){ continue; }
+    var token = null;
+    try { token = dec(await aesDec(kek, a.tok.iv, a.tok.ct)); } catch(e){ continue; }
+    S.token = token;
+    S.kek = kek;
+    try {
+      await loadFromServer(kek);
+      return true;
+    } catch(e){
+      var m = String(e.message);
+      if(m.indexOf('wrap-mismatch') < 0 && m.indexOf('no-wrap') < 0) throw e;  /* offline, missing: report as it is */
+      deviceMismatch = e;
+      break;
+    }
+  }
+  try {
+    return await unlockFromFile(variants);
+  } catch(e){
+    if(deviceMismatch && String(e.message) === 'wrong-pass') throw deviceMismatch;
+    throw e;
+  }
+}
+
+/* The passcode opens the vault file but this device's copy does not open it:
+   open from the file and rebuild the device copy. */
+async function unlockFromFile(variants){
+  S.token = null;
+  var got = null;
+  try {
+    got = await fetchVault();
+  } catch(e){
+    var c = cacheGet();
+    if(c){
+      try { var cv = JSON.parse(c); if(cv && cv.wrapU) got = { text: c, sha: S.sha, vault: cv }; } catch(e2){}
+    }
+    if(!got) throw new Error('offline');
+  }
+  if(!got || got.missing) throw new Error('vault missing');
+  var v = got.vault;
+  if(!v || !v.wrapU) throw new Error('no-wrap');
+  var kek = null, dekRaw = null;
+  for(var i=0;i<variants.length && !dekRaw;i++){
+    try {
+      var k = await deriveKEK(variants[i], v.wrapU.salt, v.iter || ITER);
+      dekRaw = await aesDec(k, v.wrapU.iv, v.wrapU.ct);
+      kek = k;
+    } catch(e){}
+  }
+  if(!dekRaw) throw new Error('wrong-pass');
   S.kek = kek;
-  await loadFromServer(kek);
+  S.vault = v;
+  S.sha = got.sha || S.sha;
+  S.dek = await subtle.importKey('raw', dekRaw, { name:'AES-GCM' }, false, ['encrypt','decrypt']);
+  S.content = JSON.parse(dec(await aesDec(S.dek, v.data.iv, v.data.ct)));
+  if(!S.content.projects) S.content.projects = [];
+  cachePut(got.text);
+  /* rebuild this device's copy so the next unlock is a straight one */
+  var a = authLoad(), token = null;
+  if(a && a.tok){
+    for(var j=0;j<variants.length && !token;j++){
+      try {
+        var ak = await deriveKEK(variants[j], a.salt, a.iter);
+        token = dec(await aesDec(ak, a.tok.iv, a.tok.ct));
+      } catch(e){}
+    }
+  }
+  if(token){
+    S.token = token;
+    authSave({ v:1, salt: v.wrapU.salt, iter: v.iter || ITER, tok: await aesEnc(kek, enc(token)) });
+    S.authRepaired = true;
+  } else {
+    S.needsToken = true;   /* opened, but saving needs the sync key typed again */
+  }
   return true;
 }
 
@@ -422,7 +516,16 @@ async function restoreDevice(pass, token){
   if(got.missing) throw new Error('vault missing');
   var v = got.vault;
   if(!v.wrapU) throw new Error('no-wrap');
-  var kek = await deriveKEK(pass, v.wrapU.salt, v.iter || ITER);
+  var variants = passVariants(pass);
+  var kek = null;
+  for(var i=0;i<variants.length && !kek;i++){
+    try {
+      var k = await deriveKEK(variants[i], v.wrapU.salt, v.iter || ITER);
+      await aesDec(k, v.wrapU.iv, v.wrapU.ct);
+      kek = k;
+    } catch(e){}
+  }
+  if(!kek) throw new Error('wrong-pass');
   await decryptContent(v, kek);
   S.kek = kek; S.sha = got.sha; S.vault = v;
   cachePut(got.text);
@@ -434,12 +537,20 @@ async function changePasscode(pass){
   var salt = b64(rnd(16));
   var kek = await deriveKEK(pass, salt);
   var dekRaw = await aesDec(S.kek, S.vault.wrapU.iv, S.vault.wrapU.ct);
+  var oldWrapU = S.vault.wrapU;
   S.vault.wrapU = Object.assign({ salt: salt }, await aesEnc(kek, dekRaw));
+  var text = await encryptContent();
+  try {
+    if(!S.sha) S.sha = await apiSha();
+    S.sha = await putVault(text, S.sha, 'vault: passcode changed');
+  } catch(e){
+    /* the server still holds the old passcode: this device must stay on it,
+       otherwise the lock screen and the vault file disagree */
+    S.vault.wrapU = oldWrapU;
+    throw e;
+  }
   S.kek = kek;
   authSave({ v:1, salt: salt, iter: ITER, tok: await aesEnc(kek, enc(S.token)) });
-  var text = await encryptContent();
-  if(!S.sha) S.sha = await apiSha();
-  S.sha = await putVault(text, S.sha, 'vault: passcode changed');
   S.vault = JSON.parse(text);
   cachePut(text);
 }
